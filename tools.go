@@ -22,8 +22,8 @@ type toolset struct {
 func newToolset(cfg config) *toolset {
 	return &toolset{
 		cfg:        cfg,
-		conf:       newClient("Confluence", cfg.ConfURL, cfg.ConfToken, cfg.AllowWrite, cfg.ConfInsecure, cfg.CAFile),
-		jira:       newClient("Jira", cfg.JiraURL, cfg.JiraToken, cfg.AllowWrite, cfg.JiraInsecure, cfg.CAFile),
+		conf:       newClient("Confluence", cfg.ConfURL, cfg.ConfToken, cfg.AllowWrite, cfg.ConfInsecure, cfg.CAFile).withLogin(cfg.ConfUser, cfg.ConfPassword),
+		jira:       newClient("Jira", cfg.JiraURL, cfg.JiraToken, cfg.AllowWrite, cfg.JiraInsecure, cfg.CAFile).withLogin(cfg.JiraUser, cfg.JiraPassword),
 		bulkBudget: 40 * time.Second,
 	}
 }

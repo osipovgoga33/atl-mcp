@@ -2,8 +2,8 @@
   "manifest_version": "0.3",
   "name": "atl-mcp",
   "display_name": "Confluence + Jira (Server/DC)",
-  "version": "0.8.0",
-  "description": "Confluence и Jira Server / Data Center по персональному токену (PAT): спеки, задачи, переходы, трудозатраты, история и время в статусах, Agile, Service Desk.",
+  "version": "0.9.0",
+  "description": "Confluence и Jira Server / Data Center по персональному токену (PAT) или логину и паролю: спеки, задачи, переходы, трудозатраты, история и время в статусах, Agile, Service Desk.",
   "author": {
     "name": "GOSIPOV"
   },
@@ -18,8 +18,12 @@
       "env": {
         "ATL_CONF_URL": "${user_config.conf_url}",
         "ATL_CONF_TOKEN": "${user_config.conf_token}",
+        "ATL_CONF_USER": "${user_config.conf_user}",
+        "ATL_CONF_PASSWORD": "${user_config.conf_password}",
         "ATL_JIRA_URL": "${user_config.jira_url}",
         "ATL_JIRA_TOKEN": "${user_config.jira_token}",
+        "ATL_JIRA_USER": "${user_config.jira_user}",
+        "ATL_JIRA_PASSWORD": "${user_config.jira_password}",
         "ATL_ALLOW_WRITE": "${user_config.allow_write}",
         "ATL_WRITE_SPACES": "${user_config.write_spaces}",
         "ATL_JIRA_WRITE_PROJECTS": "${user_config.jira_write_projects}",
@@ -35,8 +39,12 @@
           "env": {
             "ATL_CONF_URL": "${user_config.conf_url}",
             "ATL_CONF_TOKEN": "${user_config.conf_token}",
+            "ATL_CONF_USER": "${user_config.conf_user}",
+            "ATL_CONF_PASSWORD": "${user_config.conf_password}",
             "ATL_JIRA_URL": "${user_config.jira_url}",
             "ATL_JIRA_TOKEN": "${user_config.jira_token}",
+            "ATL_JIRA_USER": "${user_config.jira_user}",
+            "ATL_JIRA_PASSWORD": "${user_config.jira_password}",
             "ATL_ALLOW_WRITE": "${user_config.allow_write}",
             "ATL_WRITE_SPACES": "${user_config.write_spaces}",
             "ATL_JIRA_WRITE_PROJECTS": "${user_config.jira_write_projects}",
@@ -82,6 +90,21 @@
       "required": false,
       "default": ""
     },
+    "conf_user": {
+      "type": "string",
+      "title": "Confluence: логин",
+      "description": "Вместо PAT, если токен выпустить нельзя. Вместе с паролем; заданы оба - токен не используется",
+      "required": false,
+      "default": ""
+    },
+    "conf_password": {
+      "type": "string",
+      "title": "Confluence: пароль",
+      "description": "Пароль к логину выше. После неверного пароля сервер больше его не отправляет до перезапуска Claude",
+      "sensitive": true,
+      "required": false,
+      "default": ""
+    },
     "jira_url": {
       "type": "string",
       "title": "Jira URL",
@@ -96,6 +119,21 @@
       "required": false,
       "default": "",
       "description": "Профиль Jira → Персональные токены доступа"
+    },
+    "jira_user": {
+      "type": "string",
+      "title": "Jira: логин",
+      "description": "Вместо PAT, если токен выпустить нельзя. Вместе с паролем; заданы оба - токен не используется",
+      "required": false,
+      "default": ""
+    },
+    "jira_password": {
+      "type": "string",
+      "title": "Jira: пароль",
+      "description": "Пароль к логину выше. После неверного пароля сервер больше его не отправляет до перезапуска Claude",
+      "sensitive": true,
+      "required": false,
+      "default": ""
     },
     "allow_write": {
       "type": "boolean",

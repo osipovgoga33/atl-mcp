@@ -3,7 +3,7 @@
 [Русская версия](README.ru.md)
 
 An MCP server in Go (standard library only). It talks to Confluence and Jira
-with a personal access token (PAT) and runs locally, so it reaches internal
+with a personal access token (PAT) or a login and password and runs locally, so it reaches internal
 servers through your VPN. No Atlassian Cloud needed. One binary, no Python.
 
 Two tools: `atl` — read, `atl_write` — write (listed only when writing is
@@ -129,8 +129,10 @@ issue links and watchers can be removed — both are reversible.
   validated before the request.
 - Uploads — only allowed extensions and up to 50 MB, so a hint on a page cannot
   make the server upload a key or a config file.
-- Downloads — only from the same server (the token never goes to another host),
+- Downloads — only from the same server (the token or password never goes to another host),
   into the downloads folder, without overwriting: a repeat lands as `name (1).ext`.
+- Password login: after the first refusal (wrong login or password, CAPTCHA) the
+  server stops sending the password until restart - see "Login and password".
 
 ## Configuration
 
@@ -140,6 +142,8 @@ issue links and watchers can be removed — both are reversible.
 | `ATL_CONF_TOKEN` | Confluence PAT |
 | `ATL_JIRA_URL` | `https://jira.example.com` |
 | `ATL_JIRA_TOKEN` | Jira PAT |
+| `ATL_CONF_USER` + `ATL_CONF_PASSWORD` | Confluence login and password instead of a token |
+| `ATL_JIRA_USER` + `ATL_JIRA_PASSWORD` | Jira login and password instead of a token |
 | `ATL_ALLOW_WRITE` | `true` — enable writing |
 | `ATL_WRITE_SPACES` | `DEV,SAP` — empty = any |
 | `ATL_JIRA_WRITE_PROJECTS` | `ABC,SD` — empty = any |
@@ -150,6 +154,32 @@ issue links and watchers can be removed — both are reversible.
 | `ATL_INSECURE_TLS` | old common flag: applies to both |
 
 You can configure only Confluence or only Jira.
+
+### Login and password
+
+When a PAT cannot be issued (no permission, or tokens are disabled), set
+`ATL_JIRA_USER` + `ATL_JIRA_PASSWORD` (and/or `ATL_CONF_USER` +
+`ATL_CONF_PASSWORD`). With both set the server logs in with them (HTTP Basic) and
+ignores that product's token. A login without a password or a password without a
+login leaves the product unconfigured and sends nothing. The start line shows the
+login method and the login; for the password only "set / not set".
+
+Drawbacks compared with a token:
+
+- The password sits in the config in plain text (with `.mcpb`, in the system
+  keychain). A leaked config leaks the password to everything this account can
+  open, not just Jira; a token is revoked on its own and opens nothing else.
+- When the password changes (domain passwords expire), the config must be edited
+  and Claude restarted, otherwise login fails.
+- After several wrong passwords Jira and Confluence require a CAPTCHA, and REST
+  keeps refusing until you log in with this account in a browser. A domain
+  account may get locked by failed attempts. That is why after the first refusal
+  the server stops sending the password until Claude is restarted: fix the
+  password, pass the CAPTCHA in a browser if asked, restart Claude from the tray.
+- The server acts with all the rights of the account; a token (Data Center
+  8.14+ / 7.9+) can have an expiry date and be revoked without touching the
+  password.
+- An administrator may disable password login for REST; then only a token works.
 
 ### "certificate signed by unknown authority"
 
@@ -165,7 +195,8 @@ checked); it applies only to its own product.
 Download `atl-mcp.mcpb` from the
 [latest release](https://github.com/osipovgoga33/atl-mcp/releases/latest),
 double-click it (or Claude Desktop → Settings → Extensions → install from file)
-and fill in the URLs and tokens. Tokens are kept in the system keychain.
+and fill in the URLs and tokens (or login and password). Tokens and passwords are
+kept in the system keychain.
 
 ### Manually — `claude_desktop_config.json`
 
@@ -191,7 +222,7 @@ binary and other variables.
 
 `atl-mcp.exe --version`; the start line in
 `%APPDATA%\Claude\logs\mcp-server-<name>.log`:
-`старт atl-mcp 0.8.0: confluence=... jira=... запись=...`.
+`старт atl-mcp 0.9.0: confluence=... (вход: токен) jira=... (вход: логин "...", пароль задан) запись=...`.
 
 ## Build
 

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -22,16 +23,43 @@ type client struct {
 	product    string // "Confluence" | "Jira"
 	base       string
 	token      string
+	user       string // логин и пароль заданы - вход Basic вместо токена
+	password   string
 	allowWrite bool
 	allowHTML  bool // для fetchRaw: файл сам по себе HTML
 	initErr    error
 	http       *http.Client
+	// login - отказ во входе по паролю. Указатель: копии клиента
+	// (fetchRaw, rich-фильтры) видят тот же отказ.
+	login *loginGuard
+}
+
+// loginGuard - пароль не отправляется повторно после отказа: после нескольких
+// неверных попыток Jira и Confluence требуют CAPTCHA, а домен блокирует учётку.
+// Отказ держится до перезапуска сервера (новый пароль всё равно требует перезапуска).
+type loginGuard struct {
+	mu     sync.Mutex
+	failed error
+}
+
+func (g *loginGuard) get() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.failed
+}
+
+func (g *loginGuard) set(err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.failed == nil {
+		g.failed = err
+	}
 }
 
 var errWriteDisabled = errors.New("запись выключена: сервер запущен без ATL_ALLOW_WRITE")
 
 func newClient(product, base, token string, allowWrite, insecure bool, caFile string) *client {
-	c := &client{product: product, base: base, token: token, allowWrite: allowWrite}
+	c := &client{product: product, base: base, token: token, allowWrite: allowWrite, login: &loginGuard{}}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	switch {
 	case insecure:
@@ -84,14 +112,75 @@ func loadCAPool(path string) (*x509.CertPool, error) {
 	return pool, nil
 }
 
+// withLogin - вход по логину и паролю (Basic). Заданы оба - токен не используется.
+func (c *client) withLogin(user, password string) *client {
+	c.user, c.password = user, password
+	return c
+}
+
+func (c *client) basic() bool { return c.user != "" && c.password != "" }
+
+// envPrefix - префикс переменных этого продукта для текстов ошибок.
+func (c *client) envPrefix() string {
+	if c.product == "Jira" {
+		return "ATL_JIRA_"
+	}
+	return "ATL_CONF_"
+}
+
+// credName - чем входим, для подсказок.
+func (c *client) credName() string {
+	if c.basic() {
+		return "логин и пароль"
+	}
+	return "токен"
+}
+
 func (c *client) configured() error {
-	if c == nil || c.base == "" || c.token == "" {
-		return fmt.Errorf("не настроено: не заданы URL или токен")
+	if c == nil || c.base == "" {
+		return fmt.Errorf("не настроено: не задан URL")
+	}
+	p := c.envPrefix()
+	switch {
+	case c.user != "" && c.password == "":
+		return fmt.Errorf("не настроено: задан логин %sUSER, но не задан пароль %sPASSWORD", p, p)
+	case c.user == "" && c.password != "":
+		return fmt.Errorf("не настроено: задан пароль %sPASSWORD, но не задан логин %sUSER", p, p)
+	case c.user == "" && c.token == "":
+		return fmt.Errorf("не настроено: не задан ни токен %sTOKEN, ни логин с паролем %sUSER + %sPASSWORD", p, p, p)
 	}
 	if c.initErr != nil {
 		return c.initErr
 	}
 	return nil
+}
+
+// loginRefused - ответ означает отказ во входе по паролю. 401 при Basic - всегда отказ;
+// 403 - только с заголовком Seraph (иначе это «нет прав на объект»).
+func loginRefused(resp *http.Response) (bool, bool) {
+	reason := strings.ToUpper(resp.Header.Get("X-Seraph-LoginReason"))
+	denied := strings.Contains(reason, "AUTHENTICATION_DENIED") ||
+		strings.Contains(strings.ToUpper(resp.Header.Get("X-Authentication-Denied-Reason")), "CAPTCHA")
+	switch {
+	case resp.StatusCode == 401:
+		return true, denied
+	case resp.StatusCode == 403 && (denied || strings.Contains(reason, "AUTHENTICATED_FAILED")):
+		return true, denied
+	}
+	return false, false
+}
+
+func (c *client) loginError(code int, captcha bool) error {
+	p := c.envPrefix()
+	var msg string
+	if captcha {
+		msg = fmt.Sprintf("%s: HTTP %d - вход по паролю для %q запрещён до прохождения CAPTCHA. Войди в %s этим логином в браузере (с CAPTCHA), затем перезапусти Claude через трей. До перезапуска сервер пароль больше не отправляет",
+			c.product, code, c.user, c.product)
+	} else {
+		msg = fmt.Sprintf("%s: HTTP %d - логин или пароль не приняты (логин %q). Проверь %sUSER и %sPASSWORD (сменился доменный пароль?), затем перезапусти Claude через трей. До перезапуска сервер пароль больше не отправляет: после нескольких неверных попыток %s требует CAPTCHA",
+			c.product, code, c.user, p, p, c.product)
+	}
+	return &httpErr{Code: code, msg: msg}
 }
 
 func (c *client) do(method, path string, query url.Values, body any) ([]byte, error) {
@@ -124,6 +213,9 @@ func (c *client) core(method, path string, query url.Values, contentType string,
 	if err := c.configured(); err != nil {
 		return nil, fmt.Errorf("%s %w", c.productName(), err)
 	}
+	if err := c.login.get(); err != nil {
+		return nil, err // отказ во входе по паролю: пароль больше не отправляется
+	}
 	if method != http.MethodGet && !c.allowWrite {
 		return nil, errWriteDisabled
 	}
@@ -139,7 +231,11 @@ func (c *client) core(method, path string, query url.Values, contentType string,
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	if c.basic() {
+		req.SetBasicAuth(c.user, c.password)
+	} else {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("X-Atlassian-Token", "no-check")
 	if contentType != "" {
@@ -158,13 +254,20 @@ func (c *client) core(method, path string, query url.Values, contentType string,
 		return nil, fmt.Errorf("%s недоступен (%v). Проверь URL и VPN", c.product, err)
 	}
 	defer resp.Body.Close()
+	if c.basic() {
+		if refused, captcha := loginRefused(resp); refused {
+			err := c.loginError(resp.StatusCode, captcha)
+			c.login.set(err)
+			return nil, err
+		}
+	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAttach+1))
 	if err != nil {
 		return nil, err
 	}
 	ct := resp.Header.Get("Content-Type")
 	if !wantJSON && !c.allowHTML && strings.Contains(ct, "text/html") && resp.StatusCode < 300 {
-		return nil, fmt.Errorf("%s вернул HTML вместо файла — похоже на страницу входа. Проверь токен и VPN", c.product)
+		return nil, fmt.Errorf("%s вернул HTML вместо файла — похоже на страницу входа. Проверь %s и VPN", c.product, c.credName())
 	}
 	if resp.StatusCode >= 300 {
 		return nil, c.httpError(resp.StatusCode, ct, data)
@@ -235,6 +338,9 @@ func (c *client) httpError(code int, ct string, data []byte) error {
 	switch code {
 	case 401:
 		hint = "токен не принят — проверь PAT (не истёк ли, тот ли сервер)"
+		if c.basic() {
+			hint = "логин или пароль не приняты"
+		}
 	case 403:
 		hint = "нет прав на это действие или объект"
 	case 404:

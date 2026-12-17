@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.9.0] - 2026-12-17
+
+- Login and password as an alternative to a PAT, for each product separately:
+  `ATL_JIRA_USER` + `ATL_JIRA_PASSWORD`, `ATL_CONF_USER` + `ATL_CONF_PASSWORD`
+  (HTTP Basic). With both set, that product's token is not used. A login without
+  a password (or the other way round) leaves the product unconfigured, and no
+  request is sent.
+- The password is sent until the first refusal only: 401, or 403 with
+  `X-Seraph-LoginReason` `AUTHENTICATED_FAILED` / `AUTHENTICATION_DENIED`
+  (CAPTCHA), stops all further requests of that product until restart, with a
+  message on what to fix. Several wrong passwords in a row turn on a CAPTCHA and
+  may lock a domain account; a bulk action would otherwise send dozens. A 403 on
+  an object without the Seraph header is a normal "no permission" and does not
+  stop anything. Token login is unchanged.
+- The start line shows the login method and the login; the password only as
+  "set / not set".
+- `.mcpb`: fields `conf_user`, `conf_password`, `jira_user`, `jira_password`
+  (passwords are sensitive).
+- README: login and password, its drawbacks.
+
 ## [0.8.0] - 2026-11-26
 
 - `conf_label` removes labels: `remove` [] next to `labels` [] (both can be
